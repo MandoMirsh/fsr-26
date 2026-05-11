@@ -83,6 +83,7 @@ CAMERA_TYPE_TO_NAME = {
 CAMERA_NAME_TO_TYPE = {
     "jackal": 1,
     "turtlebot": 2,
+    "pi": 2
 }
 
 
@@ -254,6 +255,7 @@ class VisibilityResult:
     clear_los: bool
     reason: str
     traversed_cells: List[Tuple[int, int, float]]
+    blocking_cell: Optional[Tuple[int,int]] = None
 
 
 def inside_camera_frustum(
@@ -311,7 +313,7 @@ def line_of_sight_clear(
     specs: CameraSpecs,
     object_height: float,
     terrain_margin: float = 0.0,
-) -> Tuple[bool, str, List[Tuple[int, int, float]]]:
+) -> Tuple[bool, str, List[Tuple[int, int, float]], Optional[Tuple[int, int]]]:
     w, h = gray_img.size
 
     u0 = safe_float(robot, "image_u")
@@ -324,7 +326,7 @@ def line_of_sight_clear(
 
     cells = fast_voxel_traversal_2d(u0, v0, u1, v1, w, h)
     if not cells:
-        return False, "ray starts outside heightmap", cells
+        return False, "ray starts outside heightmap", cells, None
 
     # first cell contains the camera and the last cell contains the target
     interior = cells[1:-1]
@@ -334,7 +336,7 @@ def line_of_sight_clear(
     for u, v, t in interior:
         terrain_z = terrain_height_at_pixel(gray_img, u, v, terrain)
         if terrain_z is None:
-            return False, "ray left heightmap", cells
+            return False, "ray left heightmap", cells, None
 
         ray_z = cam_z + t * (obj_z - cam_z)
 
@@ -347,10 +349,10 @@ def line_of_sight_clear(
         return (
             False,
             f"blocked at pixel ({u}, {v}): terrain {terrain_z:.2f} m > ray {ray_z:.2f} m",
-            cells,
+            cells, (u,v)
         )
 
-    return True, "clear line of sight", cells
+    return True, "clear line of sight", cells, None
 
 
 def evaluate_visibility(
@@ -414,11 +416,13 @@ def evaluate_visibility(
                         clear_los=False,
                         reason=reason,
                         traversed_cells=cells,
+                        blocking_cell=None
+
                     )
                 )
                 continue
 
-            clear, los_reason, cells = line_of_sight_clear(
+            clear, los_reason, cells, blocking_cell = line_of_sight_clear(
                 gray_img=gray_img,
                 terrain=terrain,
                 robot=robot,
@@ -441,6 +445,7 @@ def evaluate_visibility(
                     clear_los=clear,
                     reason=los_reason,
                     traversed_cells=cells,
+                    blocking_cell=blocking_cell
                 )
             )
 
@@ -463,12 +468,21 @@ class VisibilityViewer(tk.Tk):
         self.gray_img = gray_img
         self.data = data
         self.results = results
-        self.scale = scale
+        #self.scale = scale
 
         rgb = gray_img.convert("RGB")
-        if scale != 1.0:
-            new_size = (max(1, int(rgb.width * scale)), max(1, int(rgb.height * scale)))
-            rgb = rgb.resize(new_size, Image.Resampling.NEAREST)
+
+        MIN_DISPLAY_WIDTH = 500
+        MIN_DISPLAY_HEIGHT = 500
+        auto_scale = max( scale, MIN_DISPLAY_WIDTH / rgb.width,
+            MIN_DISPLAY_HEIGHT / rgb.height,
+        )
+
+        if auto_scale != 1.0:
+            new_size = (max(1, int(rgb.width * auto_scale)), max(1, int(rgb.height * auto_scale)))
+            rgb = rgb.resize(new_size, Image.NEAREST)
+        
+        self.scale = auto_scale
 
         self.tk_img = ImageTk.PhotoImage(rgb)
 
@@ -599,12 +613,20 @@ class VisibilityViewer(tk.Tk):
             )
             self.connection_item_ids.append(line_id)
 
-            for u, v, _t in res.traversed_cells:
+            #for u, v, _t in res.traversed_cells:
+            #    x0 = self.sx(u)
+            #    y0 = self.sy(v)
+            #    x1 = self.sx(u + 1)
+            #    y1 = self.sy(v + 1)
+            #    rect_id = self.canvas.create_rectangle(x0, y0, x1, y1, outline=color)
+            #    self.connection_item_ids.append(rect_id)
+            if res.blocking_cell is not None:
+                u, v = res.blocking_cell
                 x0 = self.sx(u)
                 y0 = self.sy(v)
                 x1 = self.sx(u + 1)
                 y1 = self.sy(v + 1)
-                rect_id = self.canvas.create_rectangle(x0, y0, x1, y1, outline=color)
+                rect_id = self.canvas.create_rectangle(x0, y0, x1, y1, outline="red", width=3)
                 self.connection_item_ids.append(rect_id)
 
     def coverage_statistics(self) -> Tuple[int, int, int, Dict[str, int]]:

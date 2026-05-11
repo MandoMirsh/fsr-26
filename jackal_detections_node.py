@@ -221,9 +221,9 @@ class JackalDetectionsNode(Node):
             bbox_left_x = bbox_center_x - bbox_width / 2.0
             bbox_right_x = bbox_center_x + bbox_width / 2.0
 
-            relative_yaw_left = math.atan2(bbox_left_x - cx, fx)
-            relative_yaw_center = math.atan2(bbox_center_x - cx, fx)
-            relative_yaw_right = math.atan2(bbox_right_x - cx, fx)
+            relative_yaw_center = -math.atan2(bbox_center_x - cx, fx)
+            relative_yaw_left = -math.atan2(bbox_left_x - cx, fx)
+            relative_yaw_right = -math.atan2(bbox_right_x - cx, fx)
 
             absolute_yaw_left = normalize_angle(base_yaw + relative_yaw_left)
             absolute_yaw_center = normalize_angle(base_yaw + relative_yaw_center)

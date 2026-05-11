@@ -41,6 +41,8 @@ import rclpy
 from gazebo_msgs.srv import SpawnEntity
 from geometry_msgs.msg import Pose, Quaternion
 
+from visibility_los_viewer import evaluate_visibility
+
 import json
 import tempfile
 
@@ -210,7 +212,7 @@ class YawDial(tk.Canvas):
 class SpawnManagerGUI(tk.Tk):
     def __init__(self, models_dir: Path) -> None:
         super().__init__()
-        self.title("ROS2 Gazebo Spawn Manager")
+        self.title("Model Spawn Manager Window")
         self.models_dir = models_dir
         self.spawner = GazeboSpawner()
 
@@ -247,8 +249,70 @@ class SpawnManagerGUI(tk.Tk):
         self.demand_point_placement_active = False
         self.max_demand_points = 5
 
+        self.candidate_coverage_point_names = set()
+
         self.build_ui()
         self.protocol("WM_DELETE_WINDOW", self.on_close)
+
+    def update_candidate_camera_coverage(self) -> None:
+        """
+        Preview which demand points would be covered by the currently selected
+        unspawned camera pose.
+        Green = covered by candidate camera.
+        Red = not covered by candidate camera.
+        """
+        self.candidate_coverage_point_names = set()
+
+        if (
+            self.active_terrain_info is None
+            or self.height_gray is None
+            or not self.demand_points
+            or not hasattr(self, "selected_image_u")
+            or not hasattr(self, "selected_image_v")
+        ):
+            self.redraw_heightmap_overlays()
+            return
+
+        robot_type = self.robot_var.get()
+        model_type = "turtlebot" if robot_type == "pi" else robot_type
+
+        candidate_robot = {
+            "name": "candidate_camera",
+            "model_type": model_type,
+            "x": self.spawn_x,
+            "y": self.spawn_y,
+            "z": self.spawn_z,
+            "yaw": self.yaw_dial.yaw,
+            "image_u": self.selected_image_u,
+            "image_v": self.selected_image_v,
+        }
+
+        data = {
+            "terrain": {
+                "heightmap_path": str(self.active_terrain_info.image_path),
+                "size_x": self.active_terrain_info.size_x,
+                "size_y": self.active_terrain_info.size_y,
+                "size_z": self.active_terrain_info.size_z,
+                "pos_x": self.active_terrain_info.pos_x,
+                "pos_y": self.active_terrain_info.pos_y,
+                "pos_z": self.active_terrain_info.pos_z,
+            },
+            "robots": [candidate_robot],
+            "demand_points": self.demand_points,
+        }
+
+        results = evaluate_visibility(
+            gray_img=self.height_gray,
+            data=data,
+            object_height=1.7,
+            terrain_margin=0.0,
+        )
+
+        self.candidate_coverage_point_names = {
+            res.point_name for res in results if res.visible
+        }
+
+        self.redraw_heightmap_overlays()
 
     def update_simulation_run_button_state(self):
         if self.spawned_robots and self.demand_points:
@@ -361,7 +425,7 @@ class SpawnManagerGUI(tk.Tk):
         self.fix_button = ttk.Button(top, text="OK / spawn terrain", command=self.fix_terrain)
         self.fix_button.grid(row=0, column=2, sticky="e")
 
-        self.image_canvas = tk.Canvas(main, width=DISPLAY_MAX_W, height=DISPLAY_MAX_H, bg="#222", highlightthickness=1)
+        self.image_canvas = tk.Canvas(main, width=DISPLAY_MAX_W, height=DISPLAY_MAX_H, bg="#d9d8d8", highlightthickness=1)
         self.image_canvas.grid(row=1, column=0, sticky="nsew", pady=10)
         self.image_canvas.bind("<Button-1>", self.on_heightmap_click)
         main.rowconfigure(1, weight=1)
@@ -390,7 +454,7 @@ class SpawnManagerGUI(tk.Tk):
         self.coord_label = ttk.Label(bottom, text="click terrain to choose x/y/z")
         self.coord_label.grid(row=1, column=0, columnspan=4, sticky="w", pady=6)
 
-        self.yaw_dial = YawDial(bottom)
+        self.yaw_dial = YawDial(bottom, command=lambda _yaw: self.update_candidate_camera_coverage())
         self.yaw_dial.grid(row=0, column=4, rowspan=3, padx=10)
 
         self.spawn_button = ttk.Button(bottom, text="spawn", command=self.spawn_robot, state="disabled")
@@ -419,6 +483,10 @@ class SpawnManagerGUI(tk.Tk):
             messagebox.showwarning("No terrain models", f"No terrain_N_model directories found in {self.models_dir}")
 
     def load_selected_terrain_preview(self) -> None:
+
+        MIN_DISPLAY_W = 500
+        MIN_DISPLAY_H = 500
+
         name = self.terrain_var.get()
         info = self.terrains.get(name)
         if not info:
@@ -426,10 +494,35 @@ class SpawnManagerGUI(tk.Tk):
         self.selected_terrain = info
         self.height_img = Image.open(info.image_path).convert("RGB")
         self.height_gray = self.height_img.convert("L")
-        scale = min(DISPLAY_MAX_W / self.height_img.width, DISPLAY_MAX_H / self.height_img.height, 1.0)
+        
+        fit_scale = min(
+            DISPLAY_MAX_W / self.height_img.width,
+            DISPLAY_MAX_H / self.height_img.height,
+        )
+        
+        min_scale = max(
+            MIN_DISPLAY_W / self.height_img.width,
+            MIN_DISPLAY_H / self.height_img.height,
+        )
+
+        scale = max(min_scale, 1.0)
+
+        # very large images may exceed the wrapper preview area. DON'T.
+        if self.height_img.width * scale > DISPLAY_MAX_W or self.height_img.height * scale > DISPLAY_MAX_H:
+            scale = fit_scale
+
         self.preview_scale = scale
+
         preview = self.height_img.resize((int(self.height_img.width * scale), int(self.height_img.height * scale)))
         self.preview_img = ImageTk.PhotoImage(preview)
+        canvas_w = preview.width
+        canvas_h = preview.height
+
+        self.image_canvas.config(
+            width=canvas_w,
+            height=canvas_h,
+        )
+
         self.image_canvas.delete("all")
         self.image_canvas.create_image(0, 0, image=self.preview_img, anchor="nw")
         self.image_canvas.config(scrollregion=(0, 0, preview.width, preview.height))
@@ -523,12 +616,15 @@ class SpawnManagerGUI(tk.Tk):
             v = point.get("canvas_v", point["image_v"] * self.preview_scale)
             radius = 5
 
+            point_name = point.get("name", "")
+            color = "lime green" if point_name in self.candidate_coverage_point_names else "red"
+
             dot_id = self.image_canvas.create_oval(
                 u - radius,
                 v - radius,
                 u + radius,
                 v + radius,
-                fill="red",
+                fill=color,
                 outline="white",
                 width=1,
             )
@@ -561,10 +657,15 @@ class SpawnManagerGUI(tk.Tk):
         self.spawn_z = info.pos_z + intensity * info.size_z + float(self.clearance.get())
 
         self.load_selected_terrain_preview()
-        self.redraw_heightmap_overlays()
+        self.update_candidate_camera_coverage()
         r = 5
         self.image_canvas.create_oval(event.x - r, event.y - r, event.x + r, event.y + r, fill="yellow", outline="white")
-        self.coord_label.config(text=f"spawn pose: x={self.spawn_x:.3f}, y={self.spawn_y:.3f}, z={self.spawn_z:.3f}, yaw={math.degrees(self.yaw_dial.yaw):.1f}°")
+        
+        self.coord_label.config(
+            text=f"spawn pose: \n        x={self.spawn_x:.3f}, y={self.spawn_y:.3f}, "
+                    f"z={self.spawn_z:.3f}, \n        yaw={math.degrees(self.yaw_dial.yaw):.1f}°"
+        )
+
     
     def canvas_click_to_world(self, canvas_x, canvas_y):
         if self.active_terrain_info is None or self.height_gray is None:
@@ -809,6 +910,7 @@ class SpawnManagerGUI(tk.Tk):
 def main() -> int:
     script_dir = Path(__file__).resolve().parent
     app = SpawnManagerGUI(script_dir / "models")
+    app.geometry("715x821")
     app.mainloop()
     return 0
 

@@ -437,8 +437,11 @@ class ConeStatisticsNode(Node):
         self.demand_points = demand_points
         self.shared = shared
 
-        self.gps_ref: Optional[Tuple[float, float]] = None
-        self.world_ref: Optional[Tuple[float, float]] = None
+        #self.gps_ref: Optional[Tuple[float, float]] = None
+        #self.world_ref: Optional[Tuple[float, float]] = None
+        
+        self.gps_ref_by_robot: Dict[str, Tuple[float, float]] = {}
+        self.world_ref_by_robot: Dict[str, Tuple[float, float]] = {}
 
         self.latest_cones_by_robot: Dict[str, List[DetectionCone]] = {
             robot.name: [] for robot in robots
@@ -540,19 +543,20 @@ class ConeStatisticsNode(Node):
 
         return callback
 
-    def camera_gps_to_world_xy(
-        self,
-        lat: float,
-        lon: float,
-        robot: RobotInfo,
-    ) -> Tuple[float, float]:
-        if self.gps_ref is None or self.world_ref is None:
-            self.gps_ref = (lat, lon)
-            self.world_ref = (robot.x, robot.y)
+    def camera_gps_to_world_xy(self, lat: float, lon: float, robot: RobotInfo,) -> Tuple[float, float]:
+        robot_name = robot.name
+
+        if robot_name not in self.gps_ref_by_robot:
+            self.gps_ref_by_robot[robot_name] = (lat, lon)
+            self.world_ref_by_robot[robot_name] = (robot.x, robot.y)
             return robot.x, robot.y
 
-        east, north = gps_to_local_xy(lat, lon, self.gps_ref[0], self.gps_ref[1])
-        return self.world_ref[0] + east, self.world_ref[1] + north
+        ref_lat, ref_lon = self.gps_ref_by_robot[robot_name]
+        ref_x, ref_y = self.world_ref_by_robot[robot_name]
+
+        east, north = gps_to_local_xy(lat, lon, ref_lat, ref_lon)
+
+        return ref_x + east, ref_y + north
 
     def recompute_statistics(self):
         all_cones: List[DetectionCone] = []
@@ -624,6 +628,8 @@ def run_ros_statistics_thread(
 
 
 class DetectionViewer(tk.Tk):
+    
+
     def __init__(
         self,
         gray_img: Image.Image,
@@ -641,7 +647,7 @@ class DetectionViewer(tk.Tk):
         self.robots = robots
         self.demand_points = demand_points
         self.shared = shared
-        self.scale = scale
+        #self.scale = scale
         self.on_close = on_close
 
         self.world_to_image = WorldImageTransform.from_points(
@@ -651,12 +657,21 @@ class DetectionViewer(tk.Tk):
 
         rgb = gray_img.convert("RGB")
 
-        if scale != 1.0:
+        MIN_DISPLAY_WIDTH = 900
+        MIN_DISPLAY_HEIGHT = 700
+        
+        auto_scale = max(scale, MIN_DISPLAY_WIDTH / rgb.width, 
+                            MIN_DISPLAY_HEIGHT / rgb.height
+        )
+
+        if auto_scale != 1.0:
             new_size = (
-                max(1, int(rgb.width * scale)),
-                max(1, int(rgb.height * scale)),
+                max(1, int(rgb.width * auto_scale)),
+                max(1, int(rgb.height * auto_scale)),
             )
-            rgb = rgb.resize(new_size, Image.Resampling.NEAREST)
+            rgb = rgb.resize(new_size, Image.NEAREST)
+        
+        self.scale = auto_scale
 
         self.tk_img = ImageTk.PhotoImage(rgb)
 
@@ -766,6 +781,13 @@ class DetectionViewer(tk.Tk):
 
         if self.show_cones_var.get():
             for cone in cones:
+                print(
+                    "CONE",
+                    cone.robot_name,
+                    "x", cone.camera_x,
+                    "y", cone.camera_y,
+                    "yaw_deg", math.degrees(cone.yaw_center),
+                )
                 poly = cone.sector_polygon()
                 coords: List[float] = []
 
