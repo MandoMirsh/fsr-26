@@ -1,0 +1,51 @@
+  <?xml version="1.0" ?>
+  <sdf version="1.4">
+    <model name="terrain_7">
+      <static>true</static>
+      <link name="link">
+        <collision name="collision">
+          <surface>
+            <friction>
+            <ode>
+              <mu>1.0</mu>
+              <mu2>1.0</mu2>
+            </ode>
+            </friction>
+            <contact>
+            <ode>
+              <soft_cfm>0.0</soft_cfm>
+              <soft_erp>0.2</soft_erp>
+              <kp>500000</kp>
+              <kd>1</kd>
+              <max_vel>0.01</max_vel>
+              <min_depth>0.05</min_depth>
+            </ode>
+            </contact>
+          </surface>
+          <geometry>
+            <heightmap>
+              <uri>model://terrain_7_model/materials/textures/heightmap.png</uri>
+              <size>129 129 3</size>
+              <pos>0 0 -0.025</pos>
+            </heightmap>
+          </geometry>
+        </collision>
+
+        <visual name="visual">
+          <geometry>
+            <heightmap>
+              <texture>
+                <diffuse>model://terrain_7_model/materials/textures/grass_gazebo_rgb.png</diffuse>
+                <normal>file://media/materials/textures/flat_normal.png</normal>
+                <size>5</size>
+              </texture>
+              <uri>model://terrain_7_model/materials/textures/heightmap.png</uri>
+              <size>129 129 3</size>
+              <pos>0 0 0</pos>
+            </heightmap>
+          </geometry>
+        </visual>
+
+      </link>
+    </model>
+  </sdf>
